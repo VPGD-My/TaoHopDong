@@ -1,3 +1,4 @@
+# Tự đóng gói và đưa app lên GitHub Pages mỗi khi push lên nhánh main.
 name: Dua app len GitHub Pages
 on:
   push:
