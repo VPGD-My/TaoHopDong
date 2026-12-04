@@ -10,7 +10,7 @@ const cfg = JSON.parse(rd('mau/cau-hinh.json'));
 
 // Danh sách file cần nhúng: file Excel mẫu + mọi mẫu Word khai báo trong cau-hinh.json
 const files = new Set([cfg.file_excel_mau]);
-Object.values(cfg.hop_dong).forEach(h => files.add(h.file));
+Object.values(cfg.hop_dong).forEach(g => Object.values(g).forEach(h => files.add(h.file)));
 cfg.mat_hang.forEach(m => files.add(m.phu_luc.file));
 const assets = {};
 for (const f of files) {

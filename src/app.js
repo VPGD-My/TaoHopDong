@@ -34,16 +34,16 @@
   const NEED_COMMON = ['DIEN_THOAI_B', 'MST_B', 'SO_TK_B', 'NGAN_HANG_B'];
   const NEED_DN = ['TEN_DN_B', 'SO_DKDN_B', 'NOI_CAP_DKDN_B', 'NGAY_DK_LAN_DAU_B', 'DIA_CHI_DN_B', 'DANH_XUNG_DD_B', 'DAI_DIEN_B', 'CHUC_VU_DD_B'];
   const NEED_HKD = ['HO_TEN_B', 'CCCD_B', 'NOI_CAP_CCCD_B', 'NGAY_CAP_CCCD_B', 'DC_THUONG_TRU_B', 'DC_LIEN_LAC_B', 'TEN_HKD_B', 'SO_GCN_HKD_B', 'NOI_CAP_HKD_B', 'NGAY_DK_LAN_DAU_HKD_B', 'DIA_CHI_HKD_B'];
-  const COMPUTED_LABEL = { SO_HD: 'Số hợp đồng', NGAY_KY: 'Ngày ký', HIEU_LUC_DEN: 'Hiệu lực đến', TAM_UNG: 'Tạm ứng %', SO_PL: 'Số phụ lục', TEN_HANG: 'Tên hàng', NGUOI_KY_B: 'Người ký Bên B', TEN_CTY_THUONG: 'Tên công ty Bên A' };
+  const COMPUTED_LABEL = { SO_HD: 'Số hợp đồng', NGAY_KY: 'Ngày ký', HIEU_LUC_DEN: 'Hiệu lực đến', TAM_UNG: 'Tạm ứng %', SO_PL: 'Số phụ lục', TEN_HANG: 'Tên hàng', NGUOI_KY_B: 'Người ký Bên B', TEN_CTY_THUONG: 'Tên công ty Bên A', DIA_CHI_KHO: 'Bên A – Địa chỉ kho nhận hàng', HOTLINE: 'Bên A – Đường dây nóng', EMAIL_HOTLINE: 'Bên A – Email báo cáo' };
   const OPTIONAL = new Set(['TD_A', 'TD_B', 'TD_HKD', 'FAX_TXT']);
 
   /* ---------------- Trạng thái ---------------- */
   const S = {
     fileName: '', data: null, loadErr: '', busy: false,
     cty: null, signer: null, row: null, nq: '',
-    loai: null, mh: null, so: '', ngay: E.isoOf(TODAY), hieuLuc: endOfYearIso(E.isoOf(TODAY)),
-    tamung: CFG.mac_dinh.tam_ung_phan_tram, soPL: CFG.mac_dinh.so_phu_luc, plOk: false,
-    docs: { hd: true, pl: true }, tried: false, result: null
+    loai: null, pls: [], plNo: {}, tenHang: '', tenHangEdited: false, so: '', ngay: E.isoOf(TODAY), hieuLuc: endOfYearIso(E.isoOf(TODAY)),
+    tamung: CFG.mac_dinh.tam_ung_phan_tram, plOk: false,
+    docs: { hd: true }, tried: false, result: null
   };
 
   /* ---------------- Đọc file Excel ---------------- */
@@ -64,9 +64,11 @@
       const ncc = tN.data.filter(r => r.MA_NCC).map(r => {
         const loai = norm(r.LOAI_NCC).startsWith('doanh') ? 'DN' : (norm(r.LOAI_NCC).includes('ho kinh doanh') || norm(r.LOAI_NCC) === 'hkd') ? 'HKD' : '';
         const nhomN = norm(r.NHOM_HANG); const nhom = nhomN.startsWith('chai') ? 'chai' : nhomN.startsWith('vay') ? 'vay' : '';
-        const mhIdx = CFG.mat_hang.findIndex(m => norm(m.ten) === norm(r.MAT_HANG));
+        const mhNames = E.plain(r.MAT_HANG).split(/[,;\n]+/).map(x => x.trim()).filter(Boolean);
+        const mhs = [], mhBad = [];
+        mhNames.forEach(n => { const k = CFG.mat_hang.findIndex(m => norm(m.ten) === norm(n)); if (k >= 0) { if (!mhs.includes(k)) mhs.push(k); } else mhBad.push(n); });
         const ten = loai === 'DN' ? E.plain(r.TEN_DN_B) : (E.plain(r.TEN_HKD_B) || E.plain(r.HO_TEN_B));
-        return { ...r, _loai: loai, _nhom: nhom, _mh: mhIdx, _ten: ten || E.plain(r.MA_NCC) };
+        return { ...r, _loai: loai, _nhom: nhom, _mhs: mhs, _mhBad: mhBad, _ten: ten || E.plain(r.MA_NCC) };
       });
       if (!cty.length) throw new Error('Sheet CongTy chưa có công ty nào (dữ liệu từ dòng 3).');
       S.data = { cty, signers, ncc, labels };
@@ -106,12 +108,32 @@
   }
 
   /* ---------------- Văn bản cần tạo ---------------- */
-  const hdOf = loai => loai ? CFG.hop_dong[loai] : null;
-  const mhOf = i => (i === null || i === undefined || i < 0) ? null : CFG.mat_hang[i];
+  const LOAI_TEN = { DN: 'Doanh nghiệp', HKD: 'Hộ kinh doanh' };
+  const curRec = () => S.data && S.row !== null ? S.data.ncc[S.row] : null;
+  const hdOf = () => { const r = curRec(); return S.loai && r && r._loai ? CFG.hop_dong[S.loai][r._loai] : null; };
+  const plsOfGroup = loai => CFG.mat_hang.map((x, i) => ({ x, i })).filter(({ x }) => x.nhom === loai);
+  const plNo = i => (S.plNo[i] ?? CFG.mat_hang[i].so_pl).trim();
+  const selPls = () => S.pls.filter(i => CFG.mat_hang[i].nhom === S.loai).sort((a, b) => (plNo(a) || '99').localeCompare(plNo(b) || '99', 'vi', { numeric: true }) || a - b);
+  const tamUngOn = () => !!(hdOf() && hdOf().tam_ung);
+  function autoTenHang() {
+    const r = curRec(), h = hdOf();
+    if (r && E.plain(r.TEN_HANG)) return E.plain(r.TEN_HANG);
+    if (S.loai === 'chai') return h ? h.ten_hang || '' : '';
+    const groups = [];
+    selPls().forEach(i => { const t = CFG.mat_hang[i].ten_hang; if (!t) return; let g = groups.find(x => x.k === t[0]); if (!g) groups.push(g = { k: t[0], v: [] }); if (!g.v.includes(t[1])) g.v.push(t[1]); });
+    return groups.map(g => `${g.k} ${g.v.join(', ')}`).join('; ');
+  }
+  function syncTenHang() { if (!S.tenHangEdited) S.tenHang = autoTenHang(); }
+  function plProblem() {
+    const sel = selPls(); if (!sel.length) return '';
+    if (sel.some(i => !plNo(i))) return 'Nhập số cho từng phụ lục.';
+    const nos = sel.map(plNo); if (new Set(nos).size !== nos.length) return 'Hai phụ lục đang trùng số – sửa lại số phụ lục.';
+    return '';
+  }
   function docsFor() {
     const out = [];
-    const h = hdOf(S.loai); if (S.docs.hd && h) out.push({ title: h.ten, file: h.file });
-    const m = mhOf(S.mh); if (S.docs.pl && m && m.nhom === S.loai) out.push({ title: `Phụ lục ${S.soPL.trim() || '01'} – ${m.phu_luc.ten}`, file: m.phu_luc.file });
+    const h = hdOf(); if (S.docs.hd && h) out.push({ title: h.ten.replace(/^HĐNT/, 'Hợp đồng nguyên tắc'), file: h.file, soPL: '' });
+    selPls().forEach(i => { const m = CFG.mat_hang[i]; out.push({ title: `Phụ lục ${plNo(i)} – ${m.phu_luc.ten}`, file: m.phu_luc.file, soPL: plNo(i) }); });
     return out;
   }
 
@@ -124,23 +146,23 @@
     }).join('');
   }
   function tdText(lan, ngay) { const l = E.plain(lan), d = E.toDate(ngay); return l && d ? `, đăng ký thay đổi lần thứ ${l} ngày ${dmy(d)}` : ''; }
-  function buildValues(rec) {
+  function buildValues(rec, soPL) {
     const c = S.data.cty.find(x => x.id === S.cty) || {};
     const s = S.data.signers.find(x => x.id === S.signer) || {};
-    const m = mhOf(S.mh);
     const v = {};
     for (const [k, val] of Object.entries(c)) if (!k.startsWith('_')) v[k] = val;
     Object.assign(v, { DANH_XUNG: s.DANH_XUNG, HO_TEN: s.HO_TEN, CHUC_VU: s.CHUC_VU,
       SO_UY_QUYEN: s.loai === 'uq' ? s.SO_UY_QUYEN : '', NGAY_UY_QUYEN: s.loai === 'uq' ? s.NGAY_UY_QUYEN : '' });
     for (const [k, val] of Object.entries(rec)) if (!k.startsWith('_')) v[k] = val;
     Object.assign(v, {
-      SO_HD: S.so.trim(), NGAY_KY: isoToDate(S.ngay), HIEU_LUC_DEN: isoToDate(S.hieuLuc), TAM_UNG: String(S.tamung), SO_PL: S.soPL.trim(),
-      TEN_HANG: E.plain(rec.TEN_HANG) || (m ? m.ten_hang : ''),
+      SO_HD: S.so.trim(), NGAY_KY: isoToDate(S.ngay), HIEU_LUC_DEN: isoToDate(S.hieuLuc), TAM_UNG: String(S.tamung), SO_PL: soPL || '',
+      TEN_HANG: S.tenHang.trim(),
       TD_A: tdText(c.LAN_THAY_DOI, c.NGAY_THAY_DOI), TD_B: tdText(rec.LAN_THAY_DOI_B, rec.NGAY_THAY_DOI_B), TD_HKD: tdText(rec.LAN_THAY_DOI_HKD_B, rec.NGAY_THAY_DOI_HKD_B),
       FAX_TXT: E.plain(c.FAX) ? `\tFax: ${E.plain(c.FAX)}` : '',
       IS_DN: rec._loai === 'DN' ? 'x' : '', IS_HKD: rec._loai === 'HKD' ? 'x' : '',
       NGUOI_KY_B: rec._loai === 'DN' ? rec.DAI_DIEN_B : rec.HO_TEN_B,
-      TEN_CTY_THUONG: titleCaseCompany(c.TEN_CTY)
+      TEN_CTY_THUONG: titleCaseCompany(c.TEN_CTY),
+      LOGO_DTR: E.plain(c.TEN_CTY).toLocaleUpperCase('vi-VN').includes((CFG.logo_khi_ten_ben_a_chua || 'DUY TÂN').toLocaleUpperCase('vi-VN')) ? 'x' : ''
     });
     return v;
   }
@@ -151,9 +173,9 @@
     const rec = S.data.ncc[S.row]; const docs = docsFor();
     S.busy = true; render();
     try {
-      const v = buildValues(rec); const lookup = k => v[k];
       const out = [], miss = new Set();
       for (const d of docs) {
+        const v = buildValues(rec, d.soPL); const lookup = k => v[k];
         const r = await E.renderDocx(bytesOf(d.file), lookup, { missingText: MISS, optional: OPTIONAL });
         r.missing.forEach(k => miss.add(k));
         out.push({ name: safeName(`${d.title} – ${shortName(rec)}`) + '.docx', blob: r.blob });
@@ -208,10 +230,10 @@
     const D = S.data, rec = D && S.row !== null ? D.ncc[S.row] : null;
     const ctys = D ? D.cty : [], sg = signersOf(S.cty);
     const cur = D ? D.signers.find(s => s.id === S.signer) : null, st = cur ? signerState(cur) : null;
-    const h = hdOf(S.loai), m = mhOf(S.mh), pOk = m && m.nhom === S.loai;
+    const h = hdOf(), sel = D ? selPls() : [], plErr = plProblem();
     const docs = D ? docsFor() : [];
-    const needPL = S.docs.pl && pOk;
-    const ready = rec && cur && st.ok && S.loai && docs.length && S.so.trim() && S.ngay && S.hieuLuc && (!needPL || (S.soPL.trim() && S.plOk)) && !S.result && !S.busy;
+    const needPL = sel.length > 0, needTen = !!(S.docs.hd && h), tu = tamUngOn();
+    const ready = rec && cur && st.ok && S.loai && docs.length && S.so.trim() && S.ngay && S.hieuLuc && (!needTen || S.tenHang.trim()) && (!needPL || (!plErr && S.plOk)) && !S.result && !S.busy;
     const badSg = sg.filter(s => !signerState(s).ok).length;
     const sgNote = D ? (cur ? st.text : (sg.length ? 'Chọn người ký' : 'Công ty này chưa có người ký trong sheet NguoiKy')) + (badSg ? ` · ${badSg} người ký không hợp lệ (xem sheet NguoiKy)` : '') : '';
 
@@ -231,16 +253,17 @@
       const c = D.cty.find(x => x.id === S.cty) || {};
       const miss = missingOf(rec), w = [];
       if (!rec._nhom) w.push(`<div class="alert warn"><b>Chưa có nhóm hàng</b>Cột Nhóm hàng của NCC này đang trống hoặc sai – hãy chọn loại hợp đồng ở bước 4.</div>`);
-      if (rec._mh < 0) w.push(`<div class="alert warn"><b>Mặt hàng không có trong danh mục</b>“${esc(E.plain(rec.MAT_HANG))}” – chọn lại mặt hàng ở bước 4.</div>`);
+      if (!rec._loai) w.push(`<div class="alert err"><b>Chưa rõ loại NCC</b>Cột Loại NCC phải là Doanh nghiệp hoặc Hộ kinh doanh – app dựa vào đó để chọn mẫu hợp đồng.</div>`);
+      if (rec._mhBad.length) w.push(`<div class="alert warn"><b>Mặt hàng không có trong danh mục</b>“${esc(rec._mhBad.join(', '))}” – tick phụ lục cần tạo ở bước 4. Danh mục: ${esc(CFG.mat_hang.map(x => x.ten).join(', '))}.</div>`);
       if (miss.length) w.push(`<div class="alert warn"><b>NCC còn thiếu ${miss.length} trường</b>${esc(miss.join(', '))}. Chỗ thiếu sẽ để “${esc(MISS)}”.</div>`);
       if (S.loai && rec._nhom && rec._nhom !== S.loai) w.push(`<div class="alert warn"><b>Khác nhóm hàng trong Excel</b>NCC này ghi nhóm “${NHOM[rec._nhom]}”, bạn đang tạo hợp đồng mua ${NHOM[S.loai].toLowerCase()}.</div>`);
       if (st && !st.ok) w.push(`<div class="alert err"><b>Người ký chưa hợp lệ</b>${esc(st.text)}</div>`);
       const rows = [
         ['Số hợp đồng', S.so.trim()], ['Ngày ký', dmy(isoToDate(S.ngay))],
-        [S.loai === 'vay' ? 'Phụ lục hiệu lực đến' : 'Hiệu lực đến', dmy(isoToDate(S.hieuLuc))],
-        ...(S.loai === 'vay' ? [['Tạm ứng', `Tối đa ${S.tamung}% giá trị đơn hàng tháng`]] : []),
-        ['Loại hợp đồng', h ? h.ten : '', 1], ['Mặt hàng', m ? `${m.ten} – ${E.plain(rec.TEN_HANG) || m.ten_hang}` : '', 1],
-        ...(needPL ? [['Số phụ lục', S.soPL.trim()]] : []),
+        ['Hiệu lực đến', dmy(isoToDate(S.hieuLuc))],
+        ...(tu ? [['Tạm ứng', `Tối đa ${S.tamung}% giá trị đơn hàng tháng`]] : []),
+        ['Mẫu hợp đồng', h ? h.ten : '', 1], ['Tên hàng (Điều 1)', S.tenHang.trim(), 1],
+        ['Phụ lục', sel.map(i => `PL ${plNo(i)} – ${CFG.mat_hang[i].ten}`).join(' · '), 1],
         ['Bên A', E.plain(c.TEN_CTY), 1], ['Người ký Bên A', cur ? `${E.plain(cur.DANH_XUNG)} ${E.plain(cur.HO_TEN)} – ${E.plain(cur.CHUC_VU)}` : '', 1],
         ['Ủy quyền', cur ? (cur.loai === 'pl' ? 'Đại diện theo pháp luật' : `${E.plain(cur.SO_UY_QUYEN)} ngày ${dmy(E.toDate(cur.NGAY_UY_QUYEN))}`) : '', 1],
         ['Bên B', rec._ten, 1], ['Loại Bên B', rec._loai === 'DN' ? 'Doanh nghiệp' : rec._loai === 'HKD' ? 'Hộ kinh doanh' : ''],
@@ -263,11 +286,10 @@
           ${list.map(({ r, i }) => { const n = missingOf(r).length; return `<tr data-i="${i}" class="click ${S.row === i ? 'sel' : ''}" tabindex="0">
             <td class="radio"><span class="rdo"></span></td>
             <td title="${esc(r._ten)}"><div class="main-t">${esc(r._ten)}</div><div class="sub-t">${esc(E.plain(r.MA_NCC))} ${r._loai ? `<span class="tag ${r._loai === 'DN' ? 'dn' : 'hkd'}">${r._loai === 'DN' ? 'Doanh nghiệp' : 'Hộ KD'}</span>` : ''} · ${esc(subOf(r))}</div></td>
-            <td style="white-space:nowrap">${esc(E.plain(r.MAT_HANG)) || '—'}</td><td>${esc(E.plain(r.MST_B))}</td>
+            <td class="ell" title="${esc(E.plain(r.MAT_HANG))}">${esc(E.plain(r.MAT_HANG)) || '—'}</td><td>${esc(E.plain(r.MST_B))}</td>
             <td>${n ? `<span class="st bad">Thiếu ${n}</span>` : '<span class="st ok">Đủ</span>'}</td></tr>`; }).join('') || '<tr><td colspan="5" class="meta" style="text-align:center;padding:24px">Không tìm thấy nhà cung cấp phù hợp</td></tr>'}
           </tbody></table></div>`;
 
-    const mhs = CFG.mat_hang.map((x, i) => ({ x, i })).filter(({ x }) => x.nhom === S.loai);
     const dis = rec ? '' : 'disabled';
     $('#root').innerHTML = `<div class="shell solo"><div class="content">
       <header class="hdr"><div class="brand"><div class="icon">${I(P.doc, 20)}</div><div><b>${esc(CFG.ten_app)}</b><small>${esc(CFG.cong_ty)} · v${esc(CFG.phien_ban)}</small></div></div>
@@ -291,27 +313,25 @@
             ${listHtml}
           </section>
 
-          <section class="card"><div class="head"><div class="t"><span class="num">4</span>Hợp đồng và phụ lục</div><span class="meta">Mặc định theo Nhóm hàng / Mặt hàng của NCC</span></div>
-            <div class="f4 ${S.loai === 'vay' ? 'vay' : ''}">
-              <div class="field"><label>Hợp đồng mua</label><div class="seg">${['chai', 'vay'].map(l => `<button data-l="${l}" class="${S.loai === l ? 'on' : ''}" ${dis} title="${esc(CFG.hop_dong[l].ten)}">${NHOM[l]}</button>`).join('')}</div></div>
-              <div class="field"><label for="selMh">Mặt hàng</label><select class="selx" id="selMh" ${S.loai && rec ? '' : 'disabled'}>${mhs.map(({ x, i }) => `<option value="${i}" ${i === S.mh ? 'selected' : ''}>${esc(x.ten)}</option>`).join('')}</select></div>
+          <section class="card"><div class="head"><div class="t"><span class="num">4</span>Hợp đồng và phụ lục</div><label class="chk ${S.tried && needPL && !S.plOk ? 'need' : ''}" style="${needPL && rec ? '' : 'opacity:.45'}" title="Xác nhận số phụ lục khớp hệ thống QLHĐ"><input type="checkbox" id="plOk" ${S.plOk ? 'checked' : ''} ${needPL && rec ? '' : 'disabled'}>Đã kiểm tra số phụ lục</label></div>
+            <div class="f4 ${tu ? 'tu' : ''}">
+              <div class="field"><label>Hợp đồng mua</label><div class="seg">${['chai', 'vay'].map(l => `<button data-l="${l}" class="${S.loai === l ? 'on' : ''}" ${dis}>${NHOM[l]}</button>`).join('')}</div></div>
+              <div class="field"><label for="inTen" title="Tên hàng in vào Điều 1 hợp đồng – tự điền theo mẫu và phụ lục đã chọn, sửa được">Tên hàng (Điều 1)${S.tenHangEdited ? ' <a href="#" id="tenReset" title="Lấy lại tên hàng tự động">↺</a>' : ''}</label><input class="inp sm ${S.tried && needTen && !S.tenHang.trim() ? 'need' : ''}" id="inTen" value="${esc(S.tenHang)}" ${rec && S.loai ? '' : 'disabled'}></div>
               <div class="field"><label for="inSo">Số hợp đồng</label><input class="inp sm ${S.tried && rec && !S.so.trim() ? 'need' : ''}" id="inSo" value="${esc(S.so)}" placeholder="Số HĐ từ hệ thống QLHĐ" ${dis}></div>
               <div class="field"><label for="inNgay">Ngày ký</label><input class="inp sm" type="date" id="inNgay" value="${S.ngay}" ${dis}></div>
-              <div class="field"><label for="inHH" title="${S.loai === 'vay' ? 'Hợp đồng mua vảy có hiệu lực đến khi thanh lý; ngày này dùng cho phụ lục' : 'Hiệu lực của hợp đồng và phụ lục'}">${S.loai === 'vay' ? 'PL hiệu lực đến' : 'Hiệu lực đến'}</label><input class="inp sm" type="date" id="inHH" value="${S.hieuLuc}" ${dis}></div>
-              ${S.loai === 'vay' ? `<div class="field"><label for="inTU" title="Tạm ứng tối đa (% giá trị đơn hàng tháng)">Tạm ứng %</label><input class="inp sm" type="number" min="0" max="100" id="inTU" value="${esc(S.tamung)}" ${dis}></div>` : ''}
+              <div class="field"><label for="inHH" title="Hiệu lực của hợp đồng và phụ lục">Hiệu lực đến</label><input class="inp sm" type="date" id="inHH" value="${S.hieuLuc}" ${dis}></div>
+              ${tu ? `<div class="field"><label for="inTU" title="Tạm ứng tối đa (% giá trị đơn hàng tháng) – chỉ có trong mẫu HĐ mua vảy với hộ kinh doanh">Tạm ứng</label><input class="inp sm" type="number" min="0" max="100" id="inTU" value="${esc(S.tamung)}" ${dis}></div>` : ''}
             </div>
             <div class="f4b">
-              <label class="doc"><input type="checkbox" id="dHd" ${S.docs.hd && h ? 'checked' : ''} ${h && rec ? '' : 'disabled'}><span title="${esc(h ? h.ten : '')}">${esc(h ? h.ten : 'Hợp đồng nguyên tắc')}</span></label>
-              <label class="doc"><input type="checkbox" id="dPl" ${S.docs.pl && pOk ? 'checked' : ''} ${pOk && rec ? '' : 'disabled'}><span title="${esc(pOk ? `Phụ lục ${S.soPL} – ${m.phu_luc.ten}` : '')}">${esc(pOk ? `Phụ lục ${S.soPL.trim() || '01'} – ${m.phu_luc.ten}` : 'Phụ lục – Tiêu chuẩn hàng hóa')}</span></label>
-              <div class="field"><label for="inPL" style="white-space:nowrap">Số PL</label><input class="inp sm ${S.tried && needPL && !S.soPL.trim() ? 'need' : ''}" id="inPL" value="${esc(S.soPL)}" maxlength="10" ${needPL && rec ? '' : 'disabled'}></div>
-              <label class="chk ${S.tried && needPL && !S.plOk ? 'need' : ''}" style="${needPL && rec ? '' : 'opacity:.45'}"><input type="checkbox" id="plOk" ${S.plOk ? 'checked' : ''} ${needPL && rec ? '' : 'disabled'}>Đã kiểm tra số PL</label>
+              <label class="doc hd"><input type="checkbox" id="dHd" ${S.docs.hd && h ? 'checked' : ''} ${h ? '' : 'disabled'}><span title="${esc(h ? h.ten : '')}">${esc(h ? h.ten : rec && !rec._loai ? 'Chưa rõ loại NCC' : 'Hợp đồng nguyên tắc')}</span></label>
+              ${(S.loai ? plsOfGroup(S.loai) : plsOfGroup('chai')).map(({ x, i }) => { const on = S.pls.includes(i) && !!S.loai; return `<label class="doc pl ${on ? 'on' : ''}" title="Phụ lục – ${esc(x.phu_luc.ten)}"><input type="checkbox" data-pl="${i}" ${on ? 'checked' : ''} ${rec && S.loai ? '' : 'disabled'}><span>PL ${esc(x.ten)}</span><input class="plno ${S.tried && on && !plNo(i) ? 'need' : ''}" data-plno="${i}" value="${esc(S.plNo[i] ?? x.so_pl)}" maxlength="6" aria-label="Số phụ lục ${esc(x.ten)}" ${on && rec ? '' : 'disabled'}></label>`; }).join('')}
             </div>
           </section>
         </div>
         <div class="col right">
           <div class="panel">${panel}</div>
           <div class="save">
-            ${rec && !S.result && !ready && S.loai && !S.busy ? `<div class="note warn">${!S.so.trim() ? 'Nhập số hợp đồng. ' : ''}${needPL && (!S.soPL.trim() || !S.plOk) ? 'Xác nhận số phụ lục. ' : ''}${!docs.length ? 'Chọn ít nhất 1 văn bản. ' : ''}${!cur || !st.ok ? 'Chọn người ký hợp lệ.' : ''}</div>` : ''}
+            ${rec && !S.result && !ready && S.loai && !S.busy ? `<div class="note warn">${!S.so.trim() ? 'Nhập số hợp đồng. ' : ''}${needTen && !S.tenHang.trim() ? 'Nhập tên hàng. ' : ''}${needPL && plErr ? plErr + ' ' : needPL && !S.plOk ? 'Xác nhận số phụ lục. ' : ''}${!docs.length ? 'Chọn ít nhất 1 văn bản. ' : ''}${!cur || !st.ok ? 'Chọn người ký hợp lệ.' : ''}</div>` : ''}
             <button class="btn-main" id="create" ${ready ? '' : 'disabled'}>${I(P.doc, 20)}<span>${S.busy && D ? 'Đang tạo…' : `Tạo hồ sơ${docs.length ? ` (${docs.length} văn bản)` : ''}`}</span></button>
           </div>
         </div>
@@ -333,31 +353,37 @@
     document.querySelectorAll('tr.click[data-i]').forEach(tr => {
       const pick = () => {
         const i = +tr.dataset.i; const r = S.data.ncc[i];
-        if (i !== S.row) { S.so = ''; S.soPL = CFG.mac_dinh.so_phu_luc; S.plOk = false; S.tried = false; S.docs = { hd: true, pl: true }; }
+        if (i !== S.row) { S.so = ''; S.plNo = {}; S.plOk = false; S.tried = false; S.docs = { hd: true }; S.tenHangEdited = false; S.tamung = CFG.mac_dinh.tam_ung_phan_tram; }
         S.row = i; S.result = null;
         S.loai = r._nhom || null;
-        S.mh = r._mh >= 0 && CFG.mat_hang[r._mh].nhom === S.loai ? r._mh : (S.loai ? CFG.mat_hang.findIndex(m => m.nhom === S.loai) : null);
-        render();
+        S.pls = r._mhs.filter(k => CFG.mat_hang[k].nhom === S.loai);
+        syncTenHang(); render();
       };
       tr.onclick = pick; tr.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } };
     });
     document.querySelectorAll('.seg button[data-l]').forEach(b => b.onclick = () => {
+      if (S.loai === b.dataset.l) return;
       S.loai = b.dataset.l; const r = S.data.ncc[S.row];
-      S.mh = r && r._mh >= 0 && CFG.mat_hang[r._mh].nhom === S.loai ? r._mh : CFG.mat_hang.findIndex(m => m.nhom === S.loai);
+      S.pls = r ? r._mhs.filter(k => CFG.mat_hang[k].nhom === S.loai) : [];
+      S.plOk = false; S.tenHangEdited = false; syncTenHang();
       S.result = null; render();
     });
-    const sm = $('#selMh'); if (sm) sm.onchange = () => { S.mh = +sm.value; render(); };
+    const tn = $('#inTen'); if (tn) { tn.oninput = () => { S.tenHang = tn.value; S.tenHangEdited = true; }; tn.onchange = () => { S.tenHang = tn.value; S.tenHangEdited = tn.value.trim() !== autoTenHang(); render(); }; }
+    const tr = $('#tenReset'); if (tr) tr.onclick = e => { e.preventDefault(); S.tenHangEdited = false; syncTenHang(); render(); };
+    document.querySelectorAll('input[data-pl]').forEach(cb => cb.onchange = () => {
+      const i = +cb.dataset.pl; S.pls = cb.checked ? [...S.pls.filter(x => x !== i), i] : S.pls.filter(x => x !== i);
+      S.plOk = false; syncTenHang(); render();
+    });
+    document.querySelectorAll('input[data-plno]').forEach(inp => { inp.onclick = e => e.stopPropagation(); inp.onchange = () => { S.plNo[+inp.dataset.plno] = inp.value.trim(); S.plOk = false; render(); }; });
     const so = $('#inSo'); if (so) { so.oninput = () => { S.so = so.value; }; so.onchange = () => { S.so = so.value; render(); }; }
     const ng = $('#inNgay'); if (ng) ng.onchange = () => { const oldY = S.ngay.slice(0, 4); S.ngay = ng.value; if (S.hieuLuc === endOfYearIso(oldY + '-01-01')) S.hieuLuc = endOfYearIso(S.ngay); render(); };
     const hh = $('#inHH'); if (hh) hh.onchange = () => { S.hieuLuc = hh.value; render(); };
     const tu = $('#inTU'); if (tu) tu.onchange = () => { S.tamung = Math.max(0, Math.min(100, +tu.value || 0)); render(); };
-    const pl = $('#inPL'); if (pl) pl.onchange = () => { S.soPL = pl.value.trim(); S.plOk = false; render(); };
     const po = $('#plOk'); if (po) po.onchange = () => { S.plOk = po.checked; render(); };
     const dh = $('#dHd'); if (dh) dh.onchange = () => { S.docs.hd = dh.checked; render(); };
-    const dp = $('#dPl'); if (dp) dp.onchange = () => { S.docs.pl = dp.checked; render(); };
     const c = $('#create'); if (c) c.onclick = () => { if (!c.disabled) create(); };
     const sv = document.querySelector('.save'); if (sv) sv.onclick = e => { if (e.target.closest('#create')?.disabled && !S.tried) { S.tried = true; render(); } };
-    const a = $('#another'); if (a) a.onclick = () => { S.row = null; S.result = null; S.so = ''; S.soPL = CFG.mac_dinh.so_phu_luc; S.plOk = false; S.tried = false; render(); };
+    const a = $('#another'); if (a) a.onclick = () => { S.row = null; S.result = null; S.so = ''; S.plNo = {}; S.plOk = false; S.tried = false; render(); };
     const g = $('#again'); if (g) g.onclick = () => saveBlob(S.result.blob, S.result.name);
   }
 

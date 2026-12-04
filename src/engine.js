@@ -50,7 +50,7 @@
     if (v instanceof Date) return fmtDate(v, 'dd/MM/yyyy');
     if (typeof v === 'number') return Number.isInteger(v) ? String(v) : String(+v.toFixed(10)).replace('.', ',');
     if (typeof v === 'boolean') return v ? 'Có' : 'Không';
-    return String(v).trim();
+    return String(v).replace(/^[ \u00a0\r]+|[ \u00a0\r]+$/g, ''); // giữ \t, \n để đổi thành tab/xuống dòng Word
   }
   function format(v, spec) {
     if (isEmpty(v)) return '';
