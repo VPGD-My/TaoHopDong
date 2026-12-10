@@ -15,7 +15,7 @@ Các bước trên app:
 1. **Chọn file Excel** (lần đầu: bấm *Tải file Excel mẫu*, nhập dữ liệu, lưu lại).
 2. **Chọn công ty (Bên A) và người ký** – người ký có giấy ủy quyền hết hạn hoặc thiếu số/ngày ủy quyền không chọn được.
 3. **Chọn nhà cung cấp** – cột *Dữ liệu* báo Đủ / Thiếu; ô tìm kiếm theo mã, tên, MST, chủ hộ.
-4. **Hợp đồng và phụ lục** – app tự chọn 1 trong 4 mẫu hợp đồng theo *Chai/Vảy* và loại NCC (Doanh nghiệp/Hộ kinh doanh), tick sẵn phụ lục theo cột Mặt hàng; nhập **số hợp đồng** (lấy từ hệ thống QLHĐ), ngày ký, hiệu lực, tên hàng (tự điền, sửa được), % tạm ứng (chỉ HĐ mua vảy – hộ kinh doanh), kiểm tra số từng phụ lục rồi tick xác nhận.
+4. **Hợp đồng và phụ lục** – app tự chọn 1 trong 4 mẫu hợp đồng theo *Chai/Vảy* và loại NCC (Doanh nghiệp/Hộ kinh doanh), tick sẵn phụ lục theo cột Mặt hàng; nhập **số hợp đồng** (lấy từ hệ thống QLHĐ), ngày ký, hiệu lực, **thời hạn thanh toán (ngày)** (theo cột *Thời hạn thanh toán* của từng NCC, sửa được), tên hàng (tự điền, sửa được), % tạm ứng (chỉ HĐ mua vảy – hộ kinh doanh), kiểm tra số từng phụ lục rồi tick xác nhận.
 5. **Tạo hồ sơ** – 1 văn bản tải về `.docx`, từ 2 văn bản trở lên tải về `.zip`. Nếu còn trường trống, app liệt kê và hỏi trước khi tải; chỗ trống trong văn bản là `…………`.
 
 ## 2. File Excel dữ liệu (`mau/Mau_Data_HoSo_NCC.xlsx`)
@@ -80,6 +80,7 @@ Mọi mã cột trong Excel (dòng 2) đều dùng được. Các trường app 
 | Trường | Ý nghĩa |
 |---|---|
 | `SO_HD`, `NGAY_KY`, `HIEU_LUC_DEN`, `TAM_UNG`, `SO_PL` | Nhập trên app |
+| `THOI_HAN_TT` | Ô *Thanh toán (ngày)* trên app, in 2 chữ số (05, 03…): lấy cột *Thời hạn thanh toán* của NCC (bắt buộc), trống thì nhập trên app – không có mặc định theo mẫu |
 | `TEN_HANG` | Ô *Tên hàng (Điều 1)* trên app: lấy cột *Tên hàng* của NCC, trống thì tự điền theo mẫu HĐ (chai) hoặc phụ lục đã chọn (vảy) |
 | `TD_A`, `TD_B`, `TD_HKD` | “, đăng ký thay đổi lần thứ N ngày dd/mm/yyyy” (trống nếu chưa thay đổi) |
 | `FAX_TXT` | “Fax: …” nếu công ty có số fax |
@@ -100,3 +101,15 @@ vendor/jszip.min.js      Thư viện đọc/ghi file zip (MIT)
 build.mjs                Đóng gói thành dist/index.html (Node.js 18+, không cần cài gói)
 .github/workflows/       Tự đưa lên GitHub Pages
 ```
+
+## Hướng dẫn sử dụng trong app
+
+Nút **Hướng dẫn** trên header (và link *Xem hướng dẫn* ở bước 1) mở trang hướng dẫn: mục lục bên trái, nội dung từng bước kèm ảnh chụp app, nút **Xuất PDF**.
+
+| File | Nội dung |
+|---|---|
+| `src/guide.html` | Nội dung trang hướng dẫn |
+| `src/guide.css`, `src/guide.js` | Giao diện, mục lục, Xuất PDF |
+| `src/huong-dan/*.jpg`, `logo.png` | Ảnh chụp app – `build.mjs` nhúng thành data URI |
+
+Khi giao diện app đổi, chụp lại ảnh và dựng lại các file trên để hướng dẫn khớp với app.

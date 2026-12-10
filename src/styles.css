@@ -337,8 +337,8 @@ footer{flex:none;height:32px;padding:0 28px;display:flex;align-items:center;just
 @media (max-width:1100px){.f4.vay{grid-template-columns:1fr}}
 
 /* ===== v2.0: mẫu chính thức – nhiều phụ lục ===== */
-.f4{grid-template-columns:96px minmax(150px,1.7fr) minmax(120px,1.2fr) 132px 132px}
-.f4.tu{grid-template-columns:96px minmax(140px,1.6fr) minmax(116px,1.1fr) 132px 132px 64px}
+.f4{grid-template-columns:96px minmax(110px,1.6fr) minmax(104px,1.1fr) 134px 134px 76px}
+.f4.tu{grid-template-columns:96px minmax(96px,1.5fr) minmax(96px,1fr) 134px 134px 76px 60px}
 .f4 label a{color:var(--green-ink);text-decoration:none;font-weight:700;margin-left:4px}
 .f4b{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .f4b .doc{flex:none;max-width:100%}
@@ -354,3 +354,17 @@ footer{flex:none;height:32px;padding:0 28px;display:flex;align-items:center;just
 .list td.ell{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .card .head .chk{min-height:0;font-size:12.5px;white-space:nowrap}
 .f4.tu .field:last-child .inp{padding-right:4px}
+.hdr .hdr-r{display:flex;align-items:center;gap:10px}
+.hdr .gd-open{height:34px;display:inline-flex;align-items:center;gap:6px;font-weight:600;color:var(--green-ink);border-color:#BFE2BA}
+.hdr .gd-open:hover{background:var(--green-tint)}
+@media (max-width:640px){ .hdr .gd-open span{display:none} }
+
+/* v2.2: ô số có đơn vị (ngày, %) */
+.f4 input[type=date]{padding:0 8px}
+.sfx{position:relative}
+.sfx .inp{padding-right:34px;width:100%}
+.sfx span{position:absolute;right:9px;top:50%;transform:translateY(-50%);font-size:12.5px;color:var(--gray-icon);pointer-events:none}
+.sfx input[type=number]{-moz-appearance:textfield;appearance:textfield}
+.sfx input::-webkit-outer-spin-button,.sfx input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+.f4.tu .sfx .inp{padding-right:22px}
+.f4 .field>label{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
